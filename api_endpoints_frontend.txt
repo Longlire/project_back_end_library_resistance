@@ -1,0 +1,72 @@
+GESTION BIBLIOTHEQUE - API ENDPOINTS QUICK REFERENCE (Laravel 12 + Sanctum)
+Base URL: /api  |  Headers: Accept: application/json, Content-Type: application/json
+Auth header: Authorization: Bearer <token>  (required on all routes below except register/login)
+Active compte required (utilisateurs.statut = "actif") else 403.
+
+PUBLIC
+POST   /api/register                       -> create compte adherent + token
+POST   /api/login                          -> login, returns token + user (with adherent)
+
+AUTHENTICATED (all active roles: adherent, bibliothecaire, admin)
+GET    /api/me                             -> current user + adherent
+POST   /api/logout                         -> revoke current token
+GET    /api/dashboard                      -> stats + 10 derniers ouvrages
+
+CATEGORIES
+GET    /api/categories                     -> all roles. ?search=&per_page=
+GET    /api/categories/{id}                -> all roles.
+POST   /api/categories                     -> STAFF/ADMIN only
+PUT    /api/categories/{id}                -> STAFF/ADMIN only
+PATCH  /api/categories/{id}                -> STAFF/ADMIN only
+DELETE /api/categories/{id}                -> STAFF/ADMIN only (422 if has ouvrages)
+
+OUVRAGES
+GET    /api/ouvrages                       -> all roles. ?search=&id_categorie=&page=&per_page=
+GET    /api/ouvrages/{id}                  -> all roles.
+POST   /api/ouvrages                       -> STAFF/ADMIN only
+PUT    /api/ouvrages/{id}                  -> STAFF/ADMIN only
+PATCH  /api/ouvrages/{id}                  -> STAFF/ADMIN only
+DELETE /api/ouvrages/{id}                  -> STAFF/ADMIN only (422 if active prets)
+
+ADHERENTS (fields: id_adherent, id_utilisateur, matricule, nom, prenom, telephone, adresse, date_inscription, date_expiration, statut)
+GET    /api/adherents                      -> STAFF/ADMIN only. ?search=(nom|prenom|matricule|email)&statut=&page=&per_page=
+POST   /api/adherents                      -> STAFF/ADMIN only. Create account (nom,prenom,email,password) or link existing (id_utilisateur). matricule auto if omitted.
+GET    /api/adherents/{id}                 -> STAFF/ADMIN any; ADHERENT own only (403 otherwise). includes utilisateur, prets, reservations.
+PUT    /api/adherents/{id}                 -> STAFF/ADMIN any; ADHERENT own profile (nom,prenom,telephone,adresse only).
+PATCH  /api/adherents/{id}                 -> same as PUT.
+DELETE /api/adherents/{id}                 -> STAFF/ADMIN only (422 if prets en_cours/en_retard).
+
+PRETS (fields: id_pret, id_ouvrage, id_adherent, id_bibliothecaire, date_emprunt, date_retour_prevue, date_retour_effective, statut, remarques)
+GET    /api/prets                          -> STAFF/ADMIN all; ADHERENT own only.
+                                              ?statut=(en_cours|en_retard|rendu|retourne)&id_adherent=&id_ouvrage=&search=&page=&per_page=
+                                              statut=en_retard includes dynamic overdue: en_cours with date_retour_prevue < today.
+POST   /api/prets                          -> STAFF/ADMIN only. Body: id_ouvrage, id_adherent, date_retour_prevue (required), date_emprunt (default today), remarques.
+                                              Decrements exemplaires_disponibles; 422 if unavailable/inactive/expired/duplicate active.
+GET    /api/prets/{id}                     -> STAFF/ADMIN any; ADHERENT own only.
+PUT    /api/prets/{id}                     -> STAFF/ADMIN only. date_emprunt, date_retour_prevue, date_retour_effective, statut, remarques.
+PATCH  /api/prets/{id}                     -> same as PUT.
+POST   /api/prets/{id}/retour              -> STAFF/ADMIN only. Optional date_retour_effective (default today), remarques.
+PATCH  /api/prets/{id}/retour              -> same as POST retour.
+                                              Sets statut="rendu", increments exemplaires_disponibles; 422 on double return.
+DELETE /api/prets/{id}                     -> STAFF/ADMIN only (422 if en_cours/en_retard).
+
+RESERVATIONS (fields: id_reservation, id_ouvrage, id_adherent, date_reservation, statut)
+GET    /api/reservations                   -> STAFF/ADMIN all; ADHERENT own only. ?statut=&id_ouvrage=&id_adherent=&search=&page=&per_page=
+POST   /api/reservations                   -> all roles. STAFF/ADMIN: id_ouvrage + id_adherent required.
+                                              ADHERENT: id_ouvrage only (id_adherent auto from profile).
+                                              Optional date_reservation (default now). statut="en_attente". 422 duplicate pending.
+GET    /api/reservations/{id}              -> STAFF/ADMIN any; ADHERENT own only.
+PATCH  /api/reservations/{id}/annuler      -> owner ADHERENT or STAFF/ADMIN. Pending only -> statut="annulee"; else 422.
+DELETE /api/reservations/{id}              -> alias of annuler (statut="annulee").
+PATCH  /api/reservations/{id}/confirmer    -> STAFF/ADMIN only. Pending only -> statut="confirmee"; else 422.
+
+STATUS VALUES
+utilisateurs.statut / adherents.statut : actif | inactif | suspendu | expire
+prets.statut                           : en_cours | en_retard | rendu (retourne accepted)
+reservations.statut                    : en_attente | confirmee | annulee
+
+ERROR JSON
+401 { "message": "Non authentifié. Veuillez vous connecter." }
+403 { "message": "Accès refusé. Vous n’avez pas les droits nécessaires pour effectuer cette action." }
+404 { "message": "Ressource introuvable." }
+422 { "message": "...", "errors": { "champ": ["..."] } }
