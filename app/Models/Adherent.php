@@ -20,6 +20,7 @@ class Adherent extends Model
         'date_inscription',
         'date_expiration',
         'statut',
+        'image',
     ];
 
     public function utilisateur()

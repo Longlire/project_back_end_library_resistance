@@ -7,8 +7,11 @@ use App\Models\Books;
 use App\Models\Reservation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OuvrageController extends Controller
 {
@@ -86,7 +89,19 @@ class OuvrageController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $this->validateBook($request);
-        $book = Books::create($this->bookAttributes($validated));
+        $attributes = $this->bookAttributes($validated);
+
+        if ($request->hasFile('image')) {
+            $attributes['image_path'] = $this->storeImage($request->file('image'));
+        }
+
+        if (empty($attributes['image_path'])) {
+            throw ValidationException::withMessages([
+                'image' => ['Choose an image file or enter an image path/URL.'],
+            ]);
+        }
+
+        $book = Books::create($attributes);
 
         return response()->json([
             'message' => 'The book was added successfully.',
@@ -97,7 +112,13 @@ class OuvrageController extends Controller
     public function update(Request $request, Books $book): JsonResponse
     {
         $validated = $this->validateBook($request, $book);
-        $book->update($this->bookAttributes($validated));
+        $attributes = $this->bookAttributes($validated);
+
+        if ($request->hasFile('image')) {
+            $attributes['image_path'] = $this->storeImage($request->file('image'));
+        }
+
+        $book->update($attributes);
 
         return response()->json([
             'message' => 'The book was updated successfully.',
@@ -132,13 +153,17 @@ class OuvrageController extends Controller
 
         return $request->validate([
             'titre' => [$presence, 'string', 'max:255'],
-            'image_path' => [$presence, 'string', 'max:255'],
+            'image_path' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'image' => ['sometimes', 'nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
             'auteur' => [$presence, 'string', 'max:255'],
             'isbn' => ['sometimes', 'nullable', 'string', 'max:20', 'regex:/^[0-9Xx -]+$/', $uniqueIsbn],
         ], [
             'titre.required' => 'The book title is required.',
-            'image_path.required' => 'The cover image path is required.',
             'auteur.required' => 'The author is required.',
+            'image.image' => 'The uploaded file must be a valid image.',
+            'image.mimes' => 'The image must be JPG, JPEG, PNG, or WebP.',
+            'image.max' => 'The image must not be larger than 5 MB.',
+            'image_path.max' => 'The image path may not exceed 255 characters.',
             'isbn.regex' => 'The ISBN may contain digits, X, spaces, and hyphens only.',
             'isbn.max' => 'The ISBN may not exceed 20 characters.',
             'isbn.unique' => 'This ISBN is already used by another book.',
@@ -149,10 +174,14 @@ class OuvrageController extends Controller
     {
         $attributes = [];
 
-        foreach (['titre', 'image_path', 'auteur'] as $field) {
+        foreach (['titre', 'auteur'] as $field) {
             if (array_key_exists($field, $validated)) {
                 $attributes[$field] = $validated[$field];
             }
+        }
+
+        if (! empty($validated['image_path'])) {
+            $attributes['image_path'] = $validated['image_path'];
         }
 
         if (array_key_exists('isbn', $validated)) {
@@ -160,5 +189,20 @@ class OuvrageController extends Controller
         }
 
         return $attributes;
+    }
+
+    private function storeImage(UploadedFile $image): string
+    {
+        $extension = strtolower($image->extension() ?: 'jpg');
+        $filename = 'book-'.Str::uuid()->toString().'.'.$extension;
+        $directory = public_path('book-covers');
+
+        if (! is_dir($directory)) {
+            mkdir($directory, 0755, true);
+        }
+
+        $image->move($directory, $filename);
+
+        return url('book-covers/'.$filename);
     }
 }

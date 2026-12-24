@@ -10,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -176,7 +177,7 @@ class AdherentController extends Controller
         }
 
         if ($isSelfAdherent) {
-            $forbiddenFields = ['statut', 'date_expiration', 'date_inscription', 'matricule', 'id_utilisateur', 'email', 'password', 'role'];
+            $forbiddenFields = ['statut', 'date_expiration', 'date_inscription', 'matricule', 'id_utilisateur',  'role'];
             foreach ($forbiddenFields as $field) {
                 if ($request->exists($field)) {
                     return response()->json([
@@ -199,15 +200,19 @@ class AdherentController extends Controller
             'date_expiration' => ['sometimes', 'date'],
             'statut' => ['sometimes', Rule::in(['actif', 'inactif', 'suspendu', 'expire'])],
             'email' => ['sometimes', 'email', 'max:150', $uniqueEmail],
-            'password' => ['sometimes', 'string', 'min:6'],
+            'password' => ['sometimes', 'nullable', 'string', 'min:6'],
+            'image' => ['sometimes', 'nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:2048'],
         ], [
             'nom.max' => 'Le nom ne doit pas dépasser 100 caractères.',
             'prenom.max' => 'Le prénom ne doit pas dépasser 100 caractères.',
             'matricule.unique' => 'Ce matricule est déjà utilisé.',
             'date_expiration.date' => 'La date d’expiration est invalide.',
             'statut.in' => 'Le statut doit être : actif, inactif, suspendu ou expire.',
-            'email.unique' => 'Cette adresse e-mail est déjà utilisée.',
-            'password.min' => 'Le mot de passe doit contenir au moins 6 caractères.',
+            'email.unique' => 'This email address is already used by another account.',
+            'password.min' => 'The password must contain at least 6 characters.',
+            'image.image' => 'The uploaded file must be a valid image.',
+            'image.mimes' => 'The profile image must be JPG, JPEG, PNG, or WebP.',
+            'image.max' => 'The profile image must not be larger than 2 MB.',
         ]);
 
         $effectiveInscription = isset($validated['date_inscription'])
@@ -224,7 +229,7 @@ class AdherentController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($adherent, $validated) {
+        DB::transaction(function () use ($adherent, $validated, $request) {
             $adherentFields = array_intersect_key($validated, array_flip([
                 'nom',
                 'prenom',
@@ -235,6 +240,21 @@ class AdherentController extends Controller
                 'date_expiration',
                 'statut',
             ]));
+
+            if ($request->hasFile('image')) {
+                $path = $request->file('image')->store('avatars', 'public');
+                if (! $path) {
+                    throw ValidationException::withMessages([
+                        'image' => ['The image could not be saved. Please try again.'],
+                    ]);
+                }
+
+                if ($adherent->image && Storage::disk('public')->exists($adherent->image)) {
+                    Storage::disk('public')->delete($adherent->image);
+                }
+
+                $adherentFields['image'] = $path;
+            }
 
             if (! empty($adherentFields)) {
                 $adherent->update($adherentFields);
@@ -253,9 +273,9 @@ class AdherentController extends Controller
                     $userUpdates['email'] = $validated['email'];
                 }
                 if (array_key_exists('statut', $validated)) {
-                 $userUpdates['statut'] = $validated['statut'];
+                    $userUpdates['statut'] = $validated['statut'];
                 }
-                if (array_key_exists('password', $validated)) {
+                if (! empty($validated['password'])) {
                     $userUpdates['mot_de_passe'] = Hash::make($validated['password']);
                 }
                 if (! empty($userUpdates)) {
@@ -265,7 +285,7 @@ class AdherentController extends Controller
         });
 
         return response()->json([
-            'message' => 'L’adhérent a été modifié avec succès.',
+            'message' => 'Your account was updated successfully.',
             'data' => $adherent->fresh()->load('utilisateur'),
         ]);
     }
@@ -312,7 +332,7 @@ class AdherentController extends Controller
     private function generateMatricule(): string
     {
         do {
-            $matricule = 'ADH-' . strtoupper(uniqid());
+            $matricule = 'ADH-'.strtoupper(uniqid());
         } while (Adherent::where('matricule', $matricule)->exists());
 
         return $matricule;
